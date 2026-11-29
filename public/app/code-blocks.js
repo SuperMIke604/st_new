@@ -21,6 +21,31 @@ function adaptOpeningSend(source) {
     }
     return null;
 }
+
+function adaptIdentityBookSend(source) {
+    if (!source.includes("$('#txSubmitBtn').on('click'") || !source.includes('id="txRaceGrid"')) return null;
+    const send = /if \(typeof triggerSlash === 'function'\) \{\s*triggerSlash\('\/send ' \+ sendContent \+ '\|\/trigger'\);\s*\} else \{\s*console\.error\([^\r\n]*\);\s*\}/;
+    const timer = /setTimeout\(function\(\)(?= \{\s*var name = \$\('#txName'\))/;
+    const busyLabel = '$btn.text("入世中……");';
+    if (!send.test(source) || !timer.test(source) || !source.includes(busyLabel)) return null;
+    return source.replace(timer, 'setTimeout(async function()').replace(busyLabel, `var buttonLabel = $btn.text();\n                ${busyLabel}`).replace(send, `try {
+                        await window.__sendCardMessage(sendContent);
+                    } catch (error) {
+                        $('#txFlashOverlay').removeClass('tx-flash-anim');
+                        $btn.text(buttonLabel);
+                        txCheckReady();
+                        window.alert(error.message || String(error));
+                    }`);
+}
+
+function needsPreviewJquery(source) {
+    if (/\b(?:errorCatched|waitGlobalInitialized|getAllVariables)\b/.test(source)) return true;
+    for (const [, script] of source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+        if (/(?:\$|\bjQuery)\s*\(\s*(?:['"`]|(?:document|this|window)\s*\))/.test(script)) return true;
+    }
+    return false;
+}
+
 const aliases = { js: 'javascript', ts: 'typescript', py: 'python', sh: 'bash', shell: 'bash', htm: 'html', xml: 'html' };
 export function codeLanguage(value = '') { const language = value.toLowerCase().replace(/^language-/, '').split(/\s/)[0]; return aliases[language] || language; }
 export function isHtmlPreview(source, language = '') {
@@ -229,21 +254,21 @@ export function decorateCodeBlocks(container, { icon, notify, send, edit, messag
             const openingSend = canOpen && !opening ? adaptOpeningSend(source) : null;
             const deployment = openingSend && adaptDeploymentVariables(openingSend);
             const reparse = Number.isSafeInteger(messageId) && messageId > 0 && role === 'assistant' && scriptAction ? adaptHtmlMvuReparse(source) : null;
-            const mazeSend = Number.isSafeInteger(messageId) && messageId >= 0 && role === 'assistant' && scriptAction && !opening && !openingSend && !reparse
-                ? adaptMazeSend(source, messageId === 0) : null;
+            const cardSend = Number.isSafeInteger(messageId) && messageId >= 0 && role === 'assistant' && scriptAction && !opening && !openingSend && !reparse
+                ? (canOpen ? adaptIdentityBookSend(source) : null) ?? adaptMazeSend(source, messageId === 0) : null;
             const frame = document.createElement('iframe'); frame.className = 'html-message'; frame.title = 'HTML 内容';
             if (Number.isInteger(messageId) && messageId >= 0) frame.name = `TH-message--${messageId}--preview`;
             frame._send = send; frame._notify = notify; frame._edit = edit;
             frame._scriptAction = (operation, payload) => {
                 if (operation === 'send-opening' && !openingSend) throw Error('此消息不支持直接发送开局。');
                 if (operation === 'write-opening-stat' && !deployment) throw Error('此消息不支持保存通告单变量。');
-                if (operation === 'send-card-message' && !mazeSend) throw Error('此消息不支持直接发送指令。');
+                if (operation === 'send-card-message' && !cardSend) throw Error('此消息不支持直接发送指令。');
                 if (operation.startsWith('opening-') && (!opening || operation.startsWith('opening-seal') !== !!seal)) throw Error('此消息不支持该开局操作。');
                 if (operation.startsWith('mvu-') && !reparse) throw Error('此消息不支持重填 MVU 变量。');
                 return scriptAction?.(operation, payload);
             };
             frame._mvuReparse = !!reparse;
-            frame._helper = /\b(?:errorCatched|waitGlobalInitialized|getAllVariables)\b/.test(source);
+            frame._helper = needsPreviewJquery(source);
             frame._variables = variables;
             frame._avatars = source.includes('头像库') ? getAvatars : null;
             // Form submit handlers need allow-forms even when they prevent the
@@ -256,8 +281,8 @@ export function decorateCodeBlocks(container, { icon, notify, send, edit, messag
             context.mvuReparse = !!reparse;
             context.openingSend = !!openingSend && !remote;
             context.deployment = !!deployment && !remote;
-            context.cardSend = !!mazeSend && !remote;
-            frame.srcdoc = previewDocument(remote ? '<p role="status">正在加载 HTML 页面…</p>' : opening ?? (deployment || openingSend) ?? reparse ?? mazeSend ?? source, context);
+            context.cardSend = !!cardSend && !remote;
+            frame.srcdoc = previewDocument(remote ? '<p role="status">正在加载 HTML 页面…</p>' : opening ?? (deployment || openingSend) ?? reparse ?? cardSend ?? source, context);
             pre.replaceWith(frame); registerPreview(frame);
             if (remote) void fetchRemoteHtml(remote).then(html => {
                 if (frame.isConnected) frame.srcdoc = previewDocument(remoteHtmlDocument(html), context, true);

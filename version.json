@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": "534ee059942f2bd37f666a4b735f64abe85147478fb4a4c1b2c1e11237aa4738",
-  "publishedAt": "2026-11-29T01:58:21.374551+00:00",
+  "revision": "5cf5946433f6279f686506b4e68094cc635e29e6aa79ff67fb39caef18e69d52",
+  "publishedAt": "2026-11-29T13:43:56.380358+00:00",
   "files": {
     "public/app/api.js": "1dffb11c08b9b37445319e390c28da217d00428ba30c59f84a995bba569357a1",
     "public/app/aurora-glass.css": "6399fcbe56aad1db7dd810f87ec7ccdc42fdfae81318b0b9dbe0f7eaabcb441f",
@@ -13,7 +13,7 @@
     "public/app/chat-delta.js": "ae443a49a3f2cdf375243824807e94117892b9b02373303cdbf6724e89cfa677",
     "public/app/chat-history.js": "81a83b4a67924004a6ad3523b71d0442955bd2bd39213f3067c84cc5b96b4249",
     "public/app/chat-save-body.js": "b5c7d593c503a0831d7f19f1c15f73557486e9f29961d2f260db84fbd0bd6f6a",
-    "public/app/code-blocks.js": "d9f3562e652236d05432698c74fd83cb02bebe19e6b743fcfc13b6b868ebe80a",
+    "public/app/code-blocks.js": "68dc4b0402c6c5b4b1655175c8e6bb33686b37da2652f4a92694a1b165f1c85d",
     "public/app/connection.js": "c94ae1d3b5703b51fe302a91f12f71a3c54792b405e374eb58d9d9dfe34b25b9",
     "public/app/controls.css": "db44f016519a1672bf8862f7e4cf9058e5699bffa37c694662d2f4468aafe51d",
     "public/app/database-defaults.js": "1cfe7da47489f42512d6892fc325e5cd5bfbfe7a8ad65a11426545408c7c6f21",
@@ -101,7 +101,7 @@
     "public/app/world-editor.js": "0423e5388caa88b077f28f7ded185d5742306239ab64226850ed22c8693d4194",
     "public/app/world-select.js": "c85e99210d249698445e4e4dc5a53fcdbf88321122c157f26e89fee4e166e014",
     "public/app/world-settings.js": "2e42f92fb0582f450c4c98b204f02a969a6aec2ae4ab50c4f12ae8f0e8351a8f",
-    "public/app/version.js": "340725f18f1157e9de06bc555347b4da5fd31168e295dd0ed027ba0dc2d52c89"
+    "public/app/version.js": "53ed38cd7602ee6ebd302cb483e609d5cc7ad84f3ddd13233e5b84d481c57b63"
   },
   "backend": {
     "file": "server/st-new-updater/index.mjs",
