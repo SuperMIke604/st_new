@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": "25e9a9e6237397c2e4851e0a89253ceec93ad4640cad3ee04631111f1f2b44cf",
-  "publishedAt": "2026-11-28T14:40:41.307663+00:00",
+  "revision": "534ee059942f2bd37f666a4b735f64abe85147478fb4a4c1b2c1e11237aa4738",
+  "publishedAt": "2026-11-29T01:58:21.374551+00:00",
   "files": {
     "public/app/api.js": "1dffb11c08b9b37445319e390c28da217d00428ba30c59f84a995bba569357a1",
     "public/app/aurora-glass.css": "6399fcbe56aad1db7dd810f87ec7ccdc42fdfae81318b0b9dbe0f7eaabcb441f",
@@ -47,7 +47,7 @@
     "public/app/login.css": "b7d16ccb921a9d62e870e603e745b18956eba5514a0b2246456f38f91a37cecb",
     "public/app/login.html": "f4998bc5a0b2749658ff6f4daef371071eea18a2f10a20a306c3ece5da8382db",
     "public/app/login.js": "1dff84b3ed4d37772898d5b36d8a6fe2313c9a83b97b0f5ddad7464f33e834d9",
-    "public/app/main.js": "cf80904273a0c12274debbbc0decce3edc9600b9ea0a1d9adc32e42f930c3805",
+    "public/app/main.js": "4769ab2dc84e9c5a9cba0b967c07ece86f87e62b3a3f0868c3778d30b30a5337",
     "public/app/message-edit.js": "dcf4eeb8e956997e6291c9195260ce49173efc47ee1c5b66ac92f6b394e2f0a8",
     "public/app/message-markdown.js": "e0cedf0ca085f3c27535cd9d7d78f46b85262275b7ac43981a5672f131a60d33",
     "public/app/mvu-compat.js": "29d48e8941fb10b400d6f8c03492b7bc611954ad9c74b0e6efc9dfe6007cbcb8",
@@ -101,7 +101,7 @@
     "public/app/world-editor.js": "0423e5388caa88b077f28f7ded185d5742306239ab64226850ed22c8693d4194",
     "public/app/world-select.js": "c85e99210d249698445e4e4dc5a53fcdbf88321122c157f26e89fee4e166e014",
     "public/app/world-settings.js": "2e42f92fb0582f450c4c98b204f02a969a6aec2ae4ab50c4f12ae8f0e8351a8f",
-    "public/app/version.js": "597426c8ec6775948c4f410f8d14390c5b9bec1d5e188409f2099d4c85d9f128"
+    "public/app/version.js": "340725f18f1157e9de06bc555347b4da5fd31168e295dd0ed027ba0dc2d52c89"
   },
   "backend": {
     "file": "server/st-new-updater/index.mjs",

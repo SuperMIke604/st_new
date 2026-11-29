@@ -3103,7 +3103,7 @@ function manageCharacterWorld(card, trigger) {
                 const worlds = await api.post('/api/worldinfo/list', {}, fresh());
                 if (!worlds.some(book => book.file_id === name)) throw new Error('这本世界书已不存在，请重新打开弹窗后选择。');
             }
-            assertIdle();
+            assertIdle({ allowGeneration: true });
             const character = await saveCharacterWorldBinding(api, avatar, name, { disableEmbedded: !name && disableEmbedded });
             if (state.character?.avatar === avatar) {
                 state.character = character;
@@ -3116,7 +3116,7 @@ function manageCharacterWorld(card, trigger) {
 }
 
 async function openCharacterWorld(avatar) {
-    assertIdle();
+    assertIdle({ allowGeneration: true });
     let character = await api.post('/api/characters/get', { avatar_url: avatar });
     let card = character.data || character;
     if (!card.extensions?.world && !hasEmbeddedWorld(card)) throw new Error('这个角色没有关联世界书。长按世界书按钮可以绑定。');
@@ -3232,7 +3232,7 @@ async function renderWorldPanel(body, revision, target, initial, character, timi
         const link = el('a'); link.href = url; link.download = `${safeName(name.value.trim() || '世界书')}.json`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, 'export');
     const remove = button('删除世界书', async () => {
-        assertIdle(); if (!original) return;
+        assertIdle({ allowGeneration: true }); if (!original) return;
         if (!confirm(`删除世界书「${original}」？关联它的角色或用户设定需要重新选择世界书。`)) return;
         await api.post('/api/worldinfo/delete', { name: original }); globals.delete(original); await saveGlobals();
         panelDirty = false; notify('世界书已删除'); await worldsPanel('', null, character);
@@ -3259,7 +3259,7 @@ async function renderWorldPanel(body, revision, target, initial, character, timi
     }));
     const footer = el('div', 'editor-footer');
     const saveButton = action('保存世界书', async () => {
-        assertIdle();
+        assertIdle({ allowGeneration: true });
         const config = validateWorldSettings(globalDraft);
         const selection = [...globals];
         const version = editVersion;
@@ -3297,12 +3297,12 @@ async function renderWorldPanel(body, revision, target, initial, character, timi
     footer.append(saveButton); body.append(footer); render();
 }
 
-async function loadBooks(options) {
-    const names = new Set(state.settings.world_info_settings?.world_info?.globalSelect ?? state.own.worlds ?? []);
-    const card = state.character.data || state.character;
+async function loadBooks(options, { character = state.character, settings = state.settings, activePersona = persona() } = {}) {
+    const names = new Set(settings.world_info_settings?.world_info?.globalSelect ?? state.own.worlds ?? []);
+    const card = character.data || character;
     const linked = card.extensions?.world;
     if (linked) names.add(linked);
-    if (persona().world) names.add(persona().world);
+    if (activePersona.world) names.add(activePersona.world);
     if (names.size) {
         const available = await api.post('/api/worldinfo/list', {}, options);
         if (state.bundle.displayTavern === 'display' && linked && !available.some(book => book.file_id === linked)) names.delete(linked);
@@ -3313,7 +3313,7 @@ async function loadBooks(options) {
     // Native imports can materialize the embedded book into a named world.
     // Prefer that editable named world instead of injecting the same book twice.
     if (hasEmbeddedWorld(card) && !names.has(linked)) {
-        books.push(embeddedWorld(state.character));
+        books.push(embeddedWorld(character));
     }
     return books;
 }
@@ -3712,15 +3712,17 @@ function preloadNextGeneration() {
     }, key);
 }
 async function preparePrompt(chat = state.chat, useBudgetHints = false) {
-    if (!state.character) throw new Error('请先选择角色。');
-    const books = await loadBooks();
+    const { character, settings } = state;
+    if (!character) throw new Error('请先选择角色。');
+    const activePersona = persona();
+    const books = await loadBooks(undefined, { character, settings, activePersona });
     const resources = loadTimings.measureSync('准备资料库文本与表格宏', 'generation', () => generationPreload.get(chat, state.header, state.own.database));
     const model = connection().model || 'gpt-4';
     const budgetKey = JSON.stringify([scriptIdentity(), model, state.preset.openai_max_context, state.preset.openai_max_tokens, resources.databaseKeywordBudget]);
     const budgetHints = useBudgetHints ? (lastBudgetHints?.key === budgetKey ? { ...lastBudgetHints } : { key: budgetKey }) : undefined;
     const signal = state.controller?.signal;
     const input = {
-        character: state.character, persona: persona(), preset: state.preset, chat, settings: state.settings, books, ...resources,
+        character, persona: activePersona, preset: state.preset, chat, settings, books, ...resources,
         extensionPrompts: [...scriptRuntime.extensionPrompts.values()],
         mvuSeed: state.header?.chat_metadata?.independentMvuSeed,
         onBuild: () => loadTimings.start('构建提示词与展开宏', 'generation'),

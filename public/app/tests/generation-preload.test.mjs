@@ -6,6 +6,36 @@ import { fitPrompt } from '../engine.js';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 
+test('prompt preparation keeps matching worldbook settings and character data across a concurrent save', async () => {
+    const source = await fs.readFile(new URL('../main.js', import.meta.url), 'utf8');
+    const slice = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+    const character = { data: { extensions: { world: 'old-role' } } };
+    const settings = { world_info_settings: { world_info: { globalSelect: ['old-global'] }, world_info_depth: 2 } };
+    const state = { character, settings, own: {}, preset: {}, bundle: {}, chat: [] };
+    let releaseList;
+    const list = new Promise(resolve => { releaseList = resolve; });
+    const context = vm.createContext({
+        state, persona: () => ({}), connection: () => ({ model: 'test' }), scriptIdentity: () => 'chat',
+        hasEmbeddedWorld: () => false, scriptRuntime: { extensionPrompts: new Map() },
+        generationPreload: { get: () => ({}) }, loadTimings: { measureSync: (_label, _kind, task) => task() },
+        fitPrompt: async input => input,
+        api: { post: async (path, { name }) => path.endsWith('/list') ? list : { name } },
+    });
+    vm.runInContext(slice('async function loadBooks(', 'function currentDatabase(') + slice('async function preparePrompt(', 'function waitForPageVisibility('), context);
+    const prepared = context.preparePrompt();
+    state.character = { data: { extensions: { world: 'new-role' } } };
+    state.settings = { world_info_settings: { world_info: { globalSelect: ['new-global'] }, world_info_depth: 8 } };
+    releaseList(['old-role', 'old-global', 'new-role', 'new-global'].map(file_id => ({ file_id })));
+    const current = await prepared;
+    assert.equal(current.character, character);
+    assert.equal(current.settings, settings);
+    assert.deepEqual(Array.from(current.books, book => book.name), ['old-global', 'old-role']);
+    const next = await context.preparePrompt();
+    assert.equal(next.character, state.character);
+    assert.equal(next.settings, state.settings);
+    assert.deepEqual(Array.from(next.books, book => book.name), ['new-global', 'new-role']);
+});
+
 test('send and regeneration reuse distinct resources without dropping the new user input', () => {
     const first = { mes: 'first', is_user: false }, last = { mes: 'last', is_user: false };
     const chat = [first, { mes: 'question', is_user: true }, last], header = {};
