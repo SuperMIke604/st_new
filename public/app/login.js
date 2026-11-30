@@ -12,15 +12,11 @@ async function getToken(fetchRequest) {
 
 export async function loginWithPassword(handle, password, fetchRequest = fetch) {
     const token = await getToken(fetchRequest);
-    const post = (path, data = {}) => fetchRequest(`/api/users/${path}`, {
+    const response = await fetchRequest('/api/users/login', {
         method: 'POST', cache: 'no-store', signal: requestTimeout(),
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ handle, password }),
     });
-    let response = await post('st-new-login', { handle, password });
-    if ([403, 404].includes(response.status) && !response.headers.has('X-ST-New-Login')) {
-        response = await post('login', { handle, password });
-    }
     if (response.status === 429) throw Error('尝试次数过多，请稍后再试。');
     if (response.status === 403) throw Error('用户名或密码有误，请重试。');
     if (!response.ok) throw Error('登录服务暂时不可用，请稍后重试。');
@@ -34,8 +30,6 @@ if (form) {
     const password = document.getElementById('tavern-password');
     const status = document.getElementById('tavern-login-status');
     const submit = form.querySelector('button[type="submit"]');
-    const back = document.getElementById('tavern-login-back');
-    if (back) back.hidden = new URLSearchParams(location.search).get('switch') !== '1';
     try { username.value = sessionStorage.getItem('st-new-login-handle') || ''; } catch { /* Login still works. */ }
     const signIn = async (handle, secret) => {
         await loginWithPassword(handle, secret);

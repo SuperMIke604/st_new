@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { LoadTimings, requestFailure } from '../load-timings.js';
 import { RequestLog } from '../request-log.js';
 import { sealedOpeningVariables } from '../html-opening.js';
-import { sendDelaySeconds, sendTokenLimit } from '../reading.js';
+import { sendDelaySeconds, sendCostSettings, sendCostPreview, replyCost } from '../reading.js';
 
 const source = await fs.readFile(new URL('../main.js', import.meta.url), 'utf8');
 const generate = source.slice(source.indexOf('function waitForPageVisibility('), source.indexOf('\nfunction beginMessageEdit('));
@@ -43,7 +43,7 @@ function fixture({ native = false, hideAfterReplyEvent = false, conflict = false
         return native;
     } };
     const timings = new LoadTimings();
-    const context = vm.createContext({ state, document, window, requestLog: new RequestLog(), loadTimings: timings, requestFailure, copy: structuredClone, AbortController, AbortSignal, DOMException, setTimeout, clearTimeout, streamFrame: 0, sealedOpeningVariables, sendDelaySeconds, sendTokenLimit,
+    const context = vm.createContext({ state, document, window, requestLog: new RequestLog(), loadTimings: timings, requestFailure, copy: structuredClone, AbortController, AbortSignal, DOMException, setTimeout, clearTimeout, streamFrame: 0, sealedOpeningVariables, sendDelaySeconds, sendCostSettings, sendCostPreview, replyCost,
         $: id => id === 'stop-button' ? stop : input, persona: () => ({ name: '用户' }), connection: () => ({ model: 'test' }),
         generationBody: (connection, _preset, messages) => ({ ...connection, messages: structuredClone(messages), stream: true }),
         confirmAction: options => {
@@ -89,13 +89,15 @@ function fixture({ native = false, hideAfterReplyEvent = false, conflict = false
     return { state, input, window, storage, backgroundCalls, releases, prepared, response, statuses, renders, scrollModes, notices, postGeneration, mvuCalls, helperEvents, saved, promptHistory, saveOptions, timings, stopClasses, stopAttributes, sentBodies, confirmations, requestLog: context.requestLog, setVisibility, requests: () => requests, run: (mode, options) => context.generate(mode, null, options) };
 }
 
-test('cancelling an oversized assembled context leaves the draft and the saved chat intact', async () => {
+test('cancelling an over-threshold estimate leaves the draft and the saved chat intact', async () => {
     const f = fixture();
-    f.state.own.reading = { sendDelay: 0, sendTokenLimit: 40 };
-    const running = f.run(false, { delaySend: true, confirmContext: true });
+    f.state.own.reading = { sendDelay: 0, costEstimate: { enabled: true, inputPrice: 10, warningThreshold: 0.001 } };
+    const running = f.run(false, { delaySend: true });
     f.prepared.resolve({ messages: [{ role: 'system', content: '预设' }, { role: 'assistant', content: '历史' }, { role: 'user', content: f.renders.at(-1).at(-1).text }], tokens: 120 });
     await tick();
-    assert.match(f.confirmations[0].message, /120 Token.*40 Token/);
+    assert.equal(f.confirmations[0].title, '预计费用超过阈值');
+    assert.equal(f.confirmations[0].confirmLabel, '仍要发送');
+    assert.match(f.confirmations[0].message, /\$0\.0012.*120 Token.*\$0\.001 阈值/);
     assert.equal(f.requests(), 0);
     assert.equal(f.saved.length, 0);
     f.input.value = '新草稿';
@@ -116,21 +118,70 @@ test('confirmation counts script-modified, post-processed messages and sends the
         processPrompt: async body => { assert.equal(body.messages, messages); return processed; },
         countPrompt: async (path, body) => { counted.push({ path, body }); return { token_count: 75 }; },
     });
-    f.state.own.reading = { sendDelay: 0, sendTokenLimit: 40 };
-    const running = f.run(false, { delaySend: true, confirmContext: true });
+    f.state.own.reading = { sendDelay: 0, costEstimate: { enabled: true, inputPrice: 4, outputPrice: 2, outputTokens: 1000, warningThreshold: 0.0022 } };
+    const running = f.run(false, { delaySend: true });
     f.prepared.resolve({ messages: [{ role: 'user', content: '测试消息' }], tokens: 15 });
     await tick();
     assert.deepEqual(counted, [{ path: '/api/tokenizers/openai/count?model=test', body: processed }]);
     assert.match(f.confirmations[0].message, /75 Token/);
+    assert.match(f.confirmations[0].message, /\$0\.0023.*超过设定的 \$0\.0022/);
+    assert.equal(f.confirmations.length, 1);
     assert.equal(f.requests(), 0);
     f.confirmations[0].accept(true);
     await tick();
     assert.equal(f.requests(), 1);
     assert.equal(f.sentBodies[0].messages, messages);
     assert.equal(f.sentBodies[0].custom_prompt_post_processing, 'merge');
-    f.response.resolve({ headers: new Headers(), json: async () => ({ choices: [{ message: { content: '模拟回复' } }] }) });
+    f.response.resolve({ headers: new Headers(), json: async () => ({ choices: [{ message: { content: '模拟回复' } }], usage: { prompt_tokens: 100, completion_tokens: 50 } }) });
     await running;
     assert.equal(f.requests(), 1);
+    assert.deepEqual(f.saved.at(-1).at(-1).extra.independentCost, { usd: 0.0005, estimated: false });
+    assert.equal(counted.length, 1);
+});
+
+test('streaming stores provider usage and estimates missing usage from the original reply', async () => {
+    for (const reported of [true, false]) {
+        const tokenizerRequests = [];
+        const f = fixture({ countPrompt: async (path, { text }) => { tokenizerRequests.push({ path, text }); return { count: 500 }; } });
+        f.state.chat[0].extra.independentCost = { usd: 0.05, estimated: false };
+        f.state.own.reading = { costEstimate: { enabled: true, inputPrice: 2, outputPrice: 10, outputTokens: 600 } };
+        const running = f.run(true);
+        f.prepared.resolve({ messages: [], tokens: 1000 });
+        await tick();
+        f.confirmations[0].accept(true);
+        f.response.resolve({ headers: new Headers({ 'content-type': 'text/event-stream' }), events: (async function* () {
+            yield { choices: [{ delta: { reasoning_content: '思考' } }] };
+            yield { choices: [{ delta: { content: '答复' } }] };
+            if (reported) yield { choices: [], usage: { prompt_tokens: 2000, completion_tokens: 400 } };
+        })() });
+        await running;
+        const reply = f.saved.at(-1).at(-1);
+        assert.deepEqual(reply.swipe_info[0].extra.independentCost, { usd: 0.05, estimated: false });
+        assert.deepEqual(reply.swipe_info[1].extra.independentCost, { usd: reported ? 0.008 : 0.007, estimated: !reported });
+        assert.deepEqual(tokenizerRequests, reported ? [] : [{ path: '/api/tokenizers/openai/encode?model=test', text: '思考\n答复' }]);
+    }
+});
+
+test('an estimate within the dollar threshold still appears on new messages, retry and regenerate', async () => {
+    for (const mode of [false, 'retry', true]) {
+        const f = fixture();
+        if (mode === 'retry') f.state.chat.at(-1).is_user = true;
+        const originalChat = structuredClone(f.state.chat);
+        f.state.own.reading = { sendDelay: 0, costEstimate: { enabled: true, inputPrice: 2, outputPrice: 10, outputTokens: 500, warningThreshold: 0.01 } };
+        const running = f.run(mode, { delaySend: mode === false });
+        f.prepared.resolve({ messages: [{ role: 'user', content: '测试' }], tokens: 1000 });
+        await tick();
+        assert.equal(f.confirmations.length, 1);
+        assert.equal(f.confirmations[0].title, '发送费用预估');
+        assert.match(f.confirmations[0].message, /\$0\.007（输入 1000 Token，预计输出 500 Token）/);
+        assert.equal(f.requests(), 0);
+        f.confirmations[0].accept(false);
+        await running;
+        assert.equal(f.requests(), 0);
+        assert.equal(f.saved.length, 0);
+        assert.deepEqual(f.state.chat, originalChat);
+        assert.equal(f.input.value, '测试消息');
+    }
 });
 
 test('composer submit immediately shows the card and waits five seconds before generation', async t => {

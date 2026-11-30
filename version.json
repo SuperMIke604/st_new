@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "revision": "5cf5946433f6279f686506b4e68094cc635e29e6aa79ff67fb39caef18e69d52",
-  "publishedAt": "2026-11-29T13:43:56.380358+00:00",
+  "revision": "64b72f51e092fc4df82b12cd74b11abc139770c5e3a5a8da24e2363a2399eba5",
+  "publishedAt": "2026-11-30T04:56:30.399734+00:00",
   "files": {
-    "public/app/api.js": "1dffb11c08b9b37445319e390c28da217d00428ba30c59f84a995bba569357a1",
+    "public/app/api.js": "23716694e3f1ddfb16bd00de1a783feebb95dc1059f098b5799bf6262f78dfc7",
     "public/app/aurora-glass.css": "6399fcbe56aad1db7dd810f87ec7ccdc42fdfae81318b0b9dbe0f7eaabcb441f",
     "public/app/background-generation.js": "70d0c37a99296b9b7085dbe58f0f1bb246e0b5ae3c0517fb748fa6910ee40032",
     "public/app/category-select.js": "66825f8ec6611bbdef8b61803e489debec8a250e8a035003090391c726966ce9",
@@ -15,7 +15,7 @@
     "public/app/chat-save-body.js": "b5c7d593c503a0831d7f19f1c15f73557486e9f29961d2f260db84fbd0bd6f6a",
     "public/app/code-blocks.js": "68dc4b0402c6c5b4b1655175c8e6bb33686b37da2652f4a92694a1b165f1c85d",
     "public/app/connection.js": "c94ae1d3b5703b51fe302a91f12f71a3c54792b405e374eb58d9d9dfe34b25b9",
-    "public/app/controls.css": "db44f016519a1672bf8862f7e4cf9058e5699bffa37c694662d2f4468aafe51d",
+    "public/app/controls.css": "81240927364eda6e996d706e0dcfe4b6533b1903f17fee8d2dfcc83be816f2d6",
     "public/app/database-defaults.js": "1cfe7da47489f42512d6892fc325e5cd5bfbfe7a8ad65a11426545408c7c6f21",
     "public/app/database-injection.js": "9405245d9380c257577540272142495703692e15129cd3dd3cc281c9f7f3dbc1",
     "public/app/database-log.js": "3bb4faab294161a228f3ce7e3dead8aad93ed8a8233122d664383365e7cdd81f",
@@ -44,10 +44,10 @@
     "public/app/ivory-icons.js": "d6da739c2fe782b16dcac748275c4926b0209fb309cdc836cd4a17ff7bd85ed5",
     "public/app/library.js": "ba99831d72566c08046bc98e5270cee72996d4f52194c244af4319b24e4cad93",
     "public/app/load-timings.js": "4631d89e985d2393ae63408ecdaa7a2b7b033078c059a8cf465e24582d5281cb",
-    "public/app/login.css": "b7d16ccb921a9d62e870e603e745b18956eba5514a0b2246456f38f91a37cecb",
-    "public/app/login.html": "f4998bc5a0b2749658ff6f4daef371071eea18a2f10a20a306c3ece5da8382db",
-    "public/app/login.js": "1dff84b3ed4d37772898d5b36d8a6fe2313c9a83b97b0f5ddad7464f33e834d9",
-    "public/app/main.js": "4769ab2dc84e9c5a9cba0b967c07ece86f87e62b3a3f0868c3778d30b30a5337",
+    "public/app/login.css": "25febd9ea72ed0395b1393d225b0bd59857157a1dd723e215d040f0e3ccd2841",
+    "public/app/login.html": "78bbb57ed0a4c3fa3bb0cfbd884df9f63feec7e96b21e6867a3d0625d13acf3f",
+    "public/app/login.js": "1a05c675a7d608bdaaf68a9b92fdc1ddf7e63d7a720c656935993696c6283a1d",
+    "public/app/main.js": "63edb4b9153e331ad40bbb7682a840798e8d44e99582ce315af46a88c030151e",
     "public/app/message-edit.js": "dcf4eeb8e956997e6291c9195260ce49173efc47ee1c5b66ac92f6b394e2f0a8",
     "public/app/message-markdown.js": "e0cedf0ca085f3c27535cd9d7d78f46b85262275b7ac43981a5672f131a60d33",
     "public/app/mvu-compat.js": "29d48e8941fb10b400d6f8c03492b7bc611954ad9c74b0e6efc9dfe6007cbcb8",
@@ -60,7 +60,7 @@
     "public/app/preset-tokens.js": "c4f149a8e80af98071822176d6440b26b97c05db19662255802a04d6c834c240",
     "public/app/prompt-autosize.js": "b02dc04ef71621655675f99dad8f4ac9f0bab88c42cb387cb818ced3e53cee17",
     "public/app/prompt-drag.js": "badb1418c16868e66b76c2740159a8b9ebe80e0a301411bc942fa61c3ee32ad0",
-    "public/app/reading.js": "ef9f6c7cf208a9772a29725f4450c63319f6179a82ac0e7510487b658c4b546b",
+    "public/app/reading.js": "c8c10846a0b836e155c5a1dfc3097a4cb44d8ef39c3326db739bdce7fce0fab2",
     "public/app/README.md": "18cbcec7d99ad2e77ff8a5229d13270c674e5d53b666bd43771b4216aa3693bb",
     "public/app/regex.js": "1f221bf9228f47cf2fae8325b03f0408bd28f1321a8f6e9c0e94b09dc13f7350",
     "public/app/request-log.js": "541ca330d0939bf0dbb0d2e993d57f9310511ca7abdd187c9aee39d2d8bdd326",
@@ -101,10 +101,10 @@
     "public/app/world-editor.js": "0423e5388caa88b077f28f7ded185d5742306239ab64226850ed22c8693d4194",
     "public/app/world-select.js": "c85e99210d249698445e4e4dc5a53fcdbf88321122c157f26e89fee4e166e014",
     "public/app/world-settings.js": "2e42f92fb0582f450c4c98b204f02a969a6aec2ae4ab50c4f12ae8f0e8351a8f",
-    "public/app/version.js": "53ed38cd7602ee6ebd302cb483e609d5cc7ad84f3ddd13233e5b84d481c57b63"
+    "public/app/version.js": "2ed70d37ad910637c809c5b63819e749754b6e9aa39284f9cabed55312c15469"
   },
   "backend": {
     "file": "server/st-new-updater/index.mjs",
-    "sha256": "9f0e226a894f373709868c35a603145aa59c01503d2db35cb304351a568adfd1"
+    "sha256": "14d98c888932a9aac3620c03cf4c73f2682aa4903d95af3ee315d26b99b3c36e"
   }
 }

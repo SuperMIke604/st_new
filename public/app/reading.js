@@ -14,11 +14,57 @@ export function sendDelaySeconds(value, strict = false) {
     return 5;
 }
 
-export function sendTokenLimit(value, strict = false) {
-    const limit = Number(value ?? 0);
-    if (Number.isSafeInteger(limit) && limit >= 0) return limit;
-    if (strict) throw new Error('发送确认阈值须为有效的非负整数。');
-    return 0;
+export function sendCostSettings(value, strict = false) {
+    const enabled = value?.enabled === true;
+    const number = (key, label, valid) => {
+        const amount = Number(value?.[key] ?? 0);
+        if (amount >= 0 && valid(amount)) return amount || 0;
+        if (strict) throw new Error(`${label}的数值无效。`);
+        return 0;
+    };
+    return {
+        enabled,
+        inputPrice: number('inputPrice', '输入计费', Number.isFinite),
+        outputPrice: number('outputPrice', '输出计费', Number.isFinite),
+        outputTokens: number('outputTokens', '预计输出 Token', Number.isSafeInteger),
+        warningThreshold: number('warningThreshold', '预计费用阈值', Number.isFinite),
+    };
+}
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
+
+export function formatUsd(amount) {
+    return amount > 0 && amount < 1e-8 ? '< $0.00000001' : usd.format(amount);
+}
+
+function tokenCost(tokens, price) {
+    return tokens / 1_000_000 * price;
+}
+
+export function replyCost(inputTokens, outputTokens, { inputPrice, outputPrice }, estimated) {
+    const valid = value => Number.isSafeInteger(value) && value >= 0;
+    if ((inputPrice > 0 && !valid(inputTokens)) || (outputPrice > 0 && !valid(outputTokens))) return;
+    const usd = tokenCost(inputPrice ? inputTokens : 0, inputPrice) + tokenCost(outputPrice ? outputTokens : 0, outputPrice);
+    if (Number.isFinite(usd) && usd >= 0) return { usd, estimated };
+}
+
+export function sendCostPreview(inputTokens, { inputPrice, outputPrice, outputTokens, warningThreshold }) {
+    const outputCost = tokenCost(outputTokens, outputPrice);
+    const counted = Number.isSafeInteger(inputTokens) && inputTokens > 0;
+    const total = counted ? tokenCost(inputTokens, inputPrice) + outputCost : inputPrice === 0 ? outputCost : undefined;
+    const output = `预计输出 ${outputTokens} Token`;
+    if (Number.isFinite(total)) {
+        // Ignore rounding noise from binary multiplication at the threshold boundary.
+        const exceedsThreshold = warningThreshold > 0 && total - warningThreshold > Number.EPSILON * total * 4;
+        const detail = counted ? `输入 ${inputTokens} Token，${output}` : `${output}，输入免费`;
+        const warning = exceedsThreshold ? `已超过设定的 $${warningThreshold} 阈值。` : '';
+        return { message: `本次预计消耗 ${formatUsd(total)}（${detail}）。${warning}`, exceedsThreshold };
+    }
+    let message;
+    if (counted) message = '本次预计费用超出可计算范围，请检查计费设置。';
+    else if (!Number.isFinite(outputCost)) message = '无法统计本次输入 Token，且预计输出费用超出可计算范围。';
+    else message = `无法统计本次输入 Token。预计输出费用 ${formatUsd(outputCost)}（${output}），总费用暂无法估算。`;
+    return { message, exceedsThreshold: false };
 }
 
 export function readingSettings(value = {}, strict = false) {
@@ -36,7 +82,7 @@ export function readingSettings(value = {}, strict = false) {
     if (strict && color && !validColor) throw new Error('对话文字颜色请填写 3 位或 6 位十六进制色号，例如 #68280f；留空跟随主题。');
     settings.dialogueColor = validColor ? `#${color.replace(/^#/, '').toLowerCase()}` : '';
     settings.sendDelay = sendDelaySeconds(value.sendDelay, strict);
-    settings.sendTokenLimit = sendTokenLimit(value.sendTokenLimit, strict);
+    settings.costEstimate = sendCostSettings(value.costEstimate, strict);
     return settings;
 }
 export function applyReading(value, root = document.documentElement) {

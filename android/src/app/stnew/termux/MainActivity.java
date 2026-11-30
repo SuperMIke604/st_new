@@ -403,7 +403,7 @@ public final class MainActivity extends Activity {
         errorPanel.setVisibility(View.GONE);
         webView.setVisibility(View.INVISIBLE);
         loginPanel.setVisibility(View.VISIBLE);
-        loginPanel.showForm(HOST + ":" + port, failure, isAccountSwitch());
+        loginPanel.showForm(HOST + ":" + port, failure);
         if (failure != null) loginPassword.requestFocus();
         else loginPanel.requestFocus();
     }
@@ -484,20 +484,8 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelLogin() {
-        if (isAccountSwitch()) {
-            loadTavern();
-            return;
-        }
         showError("登录已取消。");
         webView.stopLoading();
-    }
-
-    private boolean isAccountSwitch() {
-        String url = webView.getUrl();
-        if (url == null) return false;
-        Uri page = Uri.parse(url);
-        return isTavern(page) && ACCOUNT_LOGIN_PATH.equals(page.getPath())
-                && "1".equals(page.getQueryParameter("switch"));
     }
 
     @Override

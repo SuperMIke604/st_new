@@ -42,7 +42,7 @@ import { decorateCodeBlocks, refreshHtmlVariables } from './code-blocks.js';
 import { messageMarkdown, displayNameMacros } from './message-markdown.js';
 import { embeddedWorld, hasEmbeddedWorld, importCharacterWorld, saveCharacterWorldBinding } from './character-world.js';
 import { installWorldBindingGesture, showWorldBindingDialog } from './character-world-dialog.js';
-import { readingFields, readingSettings, applyReading, sendDelaySeconds, maxSendDelay, sendTokenLimit } from './reading.js';
+import { readingFields, readingSettings, applyReading, sendDelaySeconds, maxSendDelay, sendCostSettings, sendCostPreview, replyCost } from './reading.js';
 import { worldSettingsFields, validateWorldSettings } from './world-settings.js';
 import { databaseSettings, databaseForChat, emptyDatabaseFromTemplate, findDatabaseSnapshot, storeDatabase, invalidateDatabases, databaseText, referenceDatabaseText, sheetText, fillMessages, parseUpdate, databaseUpdateNotice, sourceHash, validateDatabase, DatabaseFormatError, databaseSummaryTriggered, messageSummaryRange } from './database.js';
 import { deleteDatabaseSummaryHistory } from './database-overview.js';
@@ -418,7 +418,6 @@ async function saveOwn(patch) {
     const chatPosition = Object.keys(patch).every(key => ['lastCharacter', 'lastChats'].includes(key));
     state.settings = await api.patchSettings(settings => { Object.assign(settingsOwn(settings), patch); settings.extension_settings.independent_frontend = settings.independent_frontend; }, {
         source: chatPosition ? '保存聊天位置设置' : '保存前端偏好设置',
-        sharedSetting: Object.hasOwn(patch, 'reading') ? 'reading' : undefined,
     });
     state.own = settingsOwn(state.settings);
     if (presetSelection.name !== null) state.own.preset = presetSelection.name;
@@ -507,12 +506,25 @@ function markdown(text) {
     const source = String(text || '');
     return globalThis.DOMPurify.sanitize(messageMarkdown(source, converter), { FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'button', 'video', 'audio', 'svg'], FORBID_ATTR: ['style', 'srcset'] });
 }
-function messageNumber(message, index, tokens = '-') {
+const replyUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+function messageNumber(message, index, tokens = '-', outputPrice) {
     let text = `#${index} · ${tokens}`;
-    const timing = message.swipe_info?.[message.swipe_id || 0] ?? message;
+    const branch = message.swipe_info?.[message.swipe_id || 0];
+    const timing = branch ?? message;
     if (!message.is_user && timing.gen_started && timing.gen_finished) {
         const duration = new Date(timing.gen_finished).getTime() - new Date(timing.gen_started).getTime();
         if (Number.isFinite(duration) && duration >= 0) text += ` · ${Math.round(duration / 1000)}s`;
+    }
+    if (!message.is_user && !message.is_system) {
+        const extra = (message.swipes?.length > 1 ? branch : timing)?.extra;
+        const cost = extra?.independentCost;
+        if (Number.isFinite(cost?.usd) && cost.usd >= 0) text += ` · ${cost.estimated ? '约 ' : ''}${replyUsd.format(cost.usd)}`;
+        else if (timing.gen_finished && Number.isSafeInteger(extra?.token_count) && extra.token_count > 0
+            && Number.isFinite(outputPrice) && outputPrice >= 0) {
+            const output = replyCost(undefined, extra.token_count, { inputPrice: 0, outputPrice }, true);
+            if (output) text += ` · ${replyUsd.format(output.usd)}`;
+        }
     }
     return text;
 }
@@ -577,11 +589,21 @@ function renderMessage(message, index, existing) {
     } else reasoning?.remove();
     node.querySelector('.message-name').textContent = message.name || (message.is_user ? persona().name : state.character?.name || 'Assistant');
     const floor = node.querySelector('.message-number');
+    const updateFloor = (current, currentIndex) => {
+        const pricing = state.own.reading?.costEstimate;
+        floor.textContent = messageNumber(current, currentIndex, node._countedText === current.mes ? node._tokenCount : '-',
+            pricing?.enabled === true ? pricing.outputPrice : undefined);
+    };
     if (!state.busy && node._countedText !== message.mes) {
         node._countedText = message.mes; node._tokenCount = '-'; const source = message.mes;
-        if (source?.trim()) void api.post(`/api/tokenizers/openai/count?model=${encodeURIComponent(connection().model)}`, [{role:message.is_user?'user':'assistant',content:source}]).then(result => { if(node._countedText===source) { node._tokenCount = result.token_count ?? '-'; floor.textContent = messageNumber(node._message, index, node._tokenCount); } }).catch(()=>{});
+        if (source?.trim()) void api.post(`/api/tokenizers/openai/count?model=${encodeURIComponent(connection().model)}`, [{role:message.is_user?'user':'assistant',content:source}]).then(result => {
+            if (node._countedText === source) {
+                node._tokenCount = result.token_count ?? '-';
+                updateFloor(node._message, Number(node.dataset.index ?? index));
+            }
+        }).catch(()=>{});
     }
-    floor.textContent = messageNumber(message, index, node._countedText === message.mes ? node._tokenCount : '-');
+    updateFloor(message, index);
     for (const jumps of node.querySelectorAll('.message-jumps')) jumps.hidden = inlineEdit?.message === message;
     if (inlineEdit?.message === message) {
         if (!node.querySelector('.inline-editor')) {
@@ -703,7 +725,6 @@ function welcome() {
     const loading = el('div', 'home-loading', '正在加载最近角色…'); loading.setAttribute('role', 'status'); recent.append(loading);
     const actions = el('div', 'welcome-actions');
     actions.append(action('选择角色', () => navigation(), 'card', 'primary'));
-    if (state.bundle.account) actions.append(tavernSwitchButton());
     welcome.append(actions);
     $('composer').hidden = true;
     document.body.classList.add('home-view');
@@ -760,22 +781,8 @@ function welcome() {
     }).catch(error => { if (!cached) recent.replaceChildren(el('p', 'note', '最近角色加载失败，请稍后重试')); console.debug(error.message); });
     $('message-list').append(welcome);
 }
-function tavernSwitchButton() {
-    const button = action('切换密码', switchTavernAccount, 'requestFlow', 'icon-button');
-    button.title = '切换密码';
-    button.setAttribute('aria-label', button.title);
-    button.querySelector('span')?.remove();
-    return button;
-}
 function homeRecentCacheKey() {
-    if (state.bundle.displayTavern === 'display') return null;
     return `home-recent:${state.bundle.account || 'local'}:${state.settings.username || 'default'}`;
-}
-async function switchTavernAccount() {
-    assertSaved();
-    if (panelDirty) throw new Error('请先保存或取消当前编辑。');
-    try { sessionStorage.setItem('st-new-login-handle', state.bundle.account); } catch { /* Login still works. */ }
-    location.replace('./login.html?switch=1');
 }
 function readingStorageKey() {
     return state.bundle.account ? `independent-reading:account:${state.bundle.account}` : `independent-reading:${state.settings.username || 'default'}`;
@@ -1831,7 +1838,7 @@ async function renderRegexPanel(body, revision, scope, target, timing) {
     footer.append(action('保存正则', async () => {
         assertIdle();
         if (scope === 'global') {
-            state.settings = await api.patchSettings(settings => { (settings.extension_settings ||= {}).regex = copy(rules); }, { sharedSetting: 'regex' });
+            state.settings = await api.patchSettings(settings => { (settings.extension_settings ||= {}).regex = copy(rules); });
             state.own = settingsOwn(state.settings);
     if (presetSelection.name !== null) state.own.preset = presetSelection.name;
         } else if (scope === 'preset') {
@@ -2476,7 +2483,7 @@ async function renderScriptManager(body, revision, scope, target, timing) {
         assertIdle();
         validateScriptTree(tree);
         if (kind === 'global') {
-            state.settings = await api.patchSettings(settings => patchGlobalScripts(settings, tree), { sharedSetting: 'scripts' }); state.own = settingsOwn(state.settings);
+            state.settings = await api.patchSettings(settings => patchGlobalScripts(settings, tree)); state.own = settingsOwn(state.settings);
         } else if (kind === 'preset') {
             await savePresetScripts(api, selected, tree);
             await reloadResources();
@@ -2549,32 +2556,8 @@ function renderRegexEditor(parent, rules, onDirty, opened = new Set()) {
 }
 
 async function characterPanel(force = false) {
-    if (state.bundle.displayTavern === 'display') {
-        const host = await showPanel('展示版角色卡', '', 'library-panel', characterPanel); if (!host) return;
-        return loadPanelContent(host, '展示版角色卡', renderDisplayCharacterPanel, characterPanel);
-    }
     const host = await showPanel('角色卡', '', 'library-panel', characterPanel); if (!host) return;
     return loadPanelContent(host, '角色卡', (body, revision, timing) => renderCharacterPanel(body, revision, force, timing), () => characterPanel(true));
-}
-async function renderDisplayCharacterPanel(body, revision, timing) {
-    const characters = await loadCharacterCatalog(true, timing);
-    if (revision !== panelRevision) return;
-    const search = el('input', 'library-search'); search.type = 'search'; search.placeholder = '搜索角色名称…'; search.setAttribute('aria-label', '搜索角色');
-    const toolbar = el('div', 'library-toolbar'); toolbar.append(search);
-    const cards = el('div', 'character-files display-character-files'); body.append(toolbar, cards);
-    const render = () => {
-        cards.replaceChildren();
-        const query = search.value.trim().toLocaleLowerCase();
-        for (const card of characters.filter(card => card.name.toLocaleLowerCase().includes(query))) {
-            const file = el('article', 'character-file');
-            const cover = action(`进入 ${card.name} 最新聊天`, async () => { assertSaved(); if (await closePanel()) await openCharacter(card.avatar, { latest: true }); }, null, 'card-cover');
-            cover.setAttribute('aria-label', `进入 ${card.name} 最新聊天`); cover.append(image(card.avatar, 'avatar', true));
-            const info = el('div', 'card-info'); info.append(el('h3', '', card.name));
-            file.append(cover, info); cards.append(file);
-        }
-        if (!cards.children.length) note(cards, characters.length ? '没有找到匹配的角色卡。' : '原版还没有选择展示的角色卡。');
-    };
-    search.addEventListener('input', render); render();
 }
 async function renderCharacterPanel(body, revision, force = false, timing) {
     let library = timing ? timing.measureSync('角色卡 · 整理分类数据', 'data', () => libraryState(state.own.characterLibrary)) : libraryState(state.own.characterLibrary);
@@ -2766,10 +2749,6 @@ async function renderCharacterPanel(body, revision, force = false, timing) {
                 const linkedWorld = (details.data || details).extensions?.world;
                 const deleteWorld = linkedWorld && confirm(`是否同时删除关联世界书「${linkedWorld}」？确定：删除世界书；取消：仅删除角色卡。若其他角色也关联此书，它们会失去该世界书。`);
                 await api.post('/api/characters/delete', { avatar_url: card.avatar, delete_chats: false });
-                if (state.bundle.displayTavern === 'owner') {
-                    try { await api.post('/api/plugins/st-new-updater/display-card', { avatar: card.avatar, enabled: false }); }
-                    catch (error) { notify(`原版角色卡已删除，撤下展示失败：${error.message}`, true); }
-                }
                 if (deleteWorld) { try { await api.post('/api/worldinfo/delete', { name: linkedWorld }); } catch(error) { notify(`角色卡已删除，世界书删除失败：${error.message}`, true); } }
                 state.settings = await api.patchSettings(settings => {
                     const own = settingsOwn(settings); if (deleteWorld) { const wi=settings.world_info_settings?.world_info; if(Array.isArray(wi?.globalSelect))wi.globalSelect=wi.globalSelect.filter(name=>name!==linkedWorld); if(Array.isArray(own.worlds))own.worlds=own.worlds.filter(name=>name!==linkedWorld); } if (own.characterLibrary?.assignments) delete own.characterLibrary.assignments[card.avatar];
@@ -2819,81 +2798,6 @@ async function renderCharacterPanel(body, revision, force = false, timing) {
     renderFolders(); renderCards();
 }
 
-async function renderDisplayCardControl(container, avatar) {
-    const route = '/api/plugins/st-new-updater/display-card';
-    const status = el('p', 'note', '正在读取展示状态…'); status.setAttribute('role', 'status');
-    const controls = el('div', 'persona-editor-actions');
-    container.append(status, controls);
-    const refresh = async (enabled, announce = false) => {
-        const current = await api.post(route, { avatar, enabled });
-        status.textContent = current.enabled ? '已在展示版展示' : current.available ? '未在展示版展示' : '设置展示密码后，即可选择要展示的角色卡。';
-        controls.replaceChildren();
-        const change = (label, value, glyph) => action(label, async () => {
-            assertSaved();
-            if (panelDirty) throw new Error('请先保存角色卡，再更新展示设置。');
-            if (value && !current.enabled && !confirm('向展示版共享这张角色卡及卡内嵌内容？')) return;
-            for (const button of controls.children) button.disabled = true;
-            try { await refresh(value, true); }
-            finally { for (const button of controls.children) button.disabled = false; }
-        }, glyph);
-        if (current.enabled) controls.append(change('撤下展示', false, 'eyeOff'));
-        if (current.available) controls.append(change(current.enabled ? '更新展示副本' : '在展示版展示', true, 'eye'));
-        else controls.append(action('设置展示密码', displayPasswordPanel));
-        if (announce) notify(enabled ? '展示版角色卡已保存' : '角色卡已从展示版撤下');
-    };
-    try { await refresh(); }
-    catch (error) {
-        status.textContent = `展示状态读取失败：${error.message}`;
-        controls.append(action('重试', () => { container.replaceChildren(); return renderDisplayCardControl(container, avatar); }, 'refresh'));
-    }
-}
-
-async function displayPasswordPanel() {
-    const body = await showPanel('展示密码', ''); if (!body) return;
-    if (state.bundle.displayTavern !== 'owner' && !state.bundle.needsPrimaryPassword) {
-        note(body, '当前运行的酒馆未启用展示密码功能。请确认 Termux 已加载新版更新插件，再重启酒馆。', true);
-        return;
-    }
-    note(body, `登录时仍填写用户名 ${state.bundle.account}。填写原版密码进入原版，填写展示密码进入展示版。`);
-    const form = el('form'); form.method = 'post'; body.append(form);
-    let primary;
-    if (state.bundle.needsPrimaryPassword) {
-        primary = field(form, '新原版密码', '', { type: 'password' });
-        primary.required = true;
-        primary.autocomplete = 'new-password';
-    }
-    const password = field(form, '新展示密码', '', { type: 'password' });
-    password.required = true;
-    password.autocomplete = 'new-password';
-    const save = el('button', 'button primary', '保存展示密码'); save.type = 'submit'; form.append(save);
-    form.addEventListener('submit', event => {
-        event.preventDefault();
-        if (save.disabled) return;
-        save.disabled = true;
-        void run(async () => {
-            try {
-                if (!password.value.trim()) throw Error('请输入展示密码。');
-                if (primary) {
-                    if (!primary.value.trim()) throw Error('请输入原版密码。');
-                    if (primary.value.normalize() === password.value.normalize()) throw Error('两个密码必须不同。');
-                    await api.post('/api/users/change-password', { handle: state.bundle.account, oldPassword: '', newPassword: primary.value });
-                    primary.value = '';
-                    primary.parentElement.hidden = true;
-                    primary.disabled = true;
-                    primary = null;
-                    state.bundle.needsPrimaryPassword = false;
-                    state.bundle.displayTavern = 'owner';
-                }
-                await api.post('/api/plugins/st-new-updater/display-password', { password: password.value });
-                password.value = '';
-                panelDirty = false;
-                notify('展示密码已保存');
-                await closePanel();
-            } finally { save.disabled = false; }
-        });
-    });
-}
-
 async function characterEditor(avatar = state.character?.avatar) {
     const body = await showPanel(avatar ? '编辑角色卡' : '新建角色', '角色资料'); if (!body) return;
     const revision = panelRevision;
@@ -2911,10 +2815,6 @@ async function characterEditor(avatar = state.character?.avatar) {
             if (panelDirty && !confirm('放弃未保存的角色修改并查看世界书？')) return;
             panelDirty = false; await openCharacterWorld(editing.avatar);
         }, 'book'));
-        if (state.bundle.displayTavern === 'owner') {
-            const display = el('section'); display.setAttribute('aria-label', '展示版'); body.append(display);
-            void renderDisplayCardControl(display, avatar);
-        }
     }
     let avatarFile = null;
     const portrait = el('div', 'character-portrait'); const portraitImage = editing ? image(editing.avatar, 'avatar', true) : el('img'); portraitImage.alt = '角色图片'; portraitImage.hidden = !editing;
@@ -3305,7 +3205,6 @@ async function loadBooks(options, { character = state.character, settings = stat
     if (activePersona.world) names.add(activePersona.world);
     if (names.size) {
         const available = await api.post('/api/worldinfo/list', {}, options);
-        if (state.bundle.displayTavern === 'display' && linked && !available.some(book => book.file_id === linked)) names.delete(linked);
         const missing = [...names].filter(name => name && !available.some(book => book.file_id === name));
         if (missing.length) throw new Error(`找不到关联世界书：${missing.join('、')}。请检查名称或导入文件。`);
     }
@@ -3845,7 +3744,27 @@ async function outgoingContextTokens(request, prepared, model, signal) {
     }
 }
 
-async function generate(mode = false, recovery = null, { delaySend = false, onQueued, confirmContext = false } = {}) {
+async function calculateReplyCost(basis, usage, reply, reasoning, signal) {
+    if (!basis) return;
+    const valid = value => Number.isSafeInteger(value) && value >= 0;
+    const hasInputUsage = valid(usage?.prompt_tokens);
+    const hasOutputUsage = valid(usage?.completion_tokens);
+    const input = hasInputUsage ? usage.prompt_tokens : basis.inputTokens;
+    let output = hasOutputUsage ? usage.completion_tokens : undefined;
+    if (basis.inputPrice > 0 && !valid(input)) return;
+    if (!hasOutputUsage && basis.outputPrice > 0 && basis.model) {
+        try {
+            const text = [reasoning, reply].filter(Boolean).join('\n');
+            const result = await api.post(`/api/tokenizers/openai/encode?model=${encodeURIComponent(basis.model)}`, { text }, {
+                signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+            });
+            if (valid(result?.count) && result.count > 0) output = result.count;
+        } catch { /* A failed token estimate must not prevent saving the reply. */ }
+    }
+    return replyCost(input, output, basis, (basis.inputPrice > 0 && !hasInputUsage) || (basis.outputPrice > 0 && !hasOutputUsage));
+}
+
+async function generate(mode = false, recovery = null, { delaySend = false, onQueued } = {}) {
     assertIdle(); if (state.chatConflict) throw new Error(state.chatConflict);
     if (state.dirty) await saveChat(); assertSaved(); if (!state.character) throw new Error('请先选择角色。');
     if (!recovery && usesBackgroundGeneration() && pendingBackgroundJob()) return resumeBackgroundChat();
@@ -3869,8 +3788,10 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
     const sendStarted = loadTimings.now();
     const finishGeneration = loadTimings.start(regenerate ? '重新生成' : '发送消息', 'generation');
     const sendDelay = delaySend ? sendDelaySeconds(state.own.reading?.sendDelay) : 0;
-    const contextLimit = confirmContext && !recovery ? sendTokenLimit(state.own.reading?.sendTokenLimit) : 0;
-    let contextDeclined = false;
+    const costEstimate = sendCostSettings(state.own.reading?.costEstimate);
+    const checkBeforeSend = !recovery && costEstimate.enabled;
+    let costBasis = recovery?.costBasis;
+    let sendDeclined = false;
     const showQueuedUser = delaySend && !regenerate && !retry;
     let waitingToSend = sendDelay > 0;
     let releaseNativeDelay;
@@ -3966,9 +3887,9 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             prepared = await loadTimings.measure('准备生成上下文', 'generation', () => preparePrompt(requestChat, true));
             body = loadTimings.measureSync('组装模型请求', 'generation', () => generationBody(connection(), state.preset, prepared.messages));
             if (state.controller.signal.aborted) return;
-            if (!contextLimit && !regenerate && !retry && !pendingUser) await persistUser();
+            if (!checkBeforeSend && !regenerate && !retry && !pendingUser) await persistUser();
             if (state.controller.signal.aborted) return;
-            if (!contextLimit && usesBackgroundGeneration() && state.chatUnpersisted) await saveChat();
+            if (!checkBeforeSend && usesBackgroundGeneration() && state.chatUnpersisted) await saveChat();
         }
         if (state.controller.signal.aborted) {
             if (recovery) throw state.controller.signal.reason;
@@ -3978,7 +3899,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             if (regenerate) {
                 const old = state.chat.at(-1);
                 reply = { ...copy(old), mes: '', gen_started: new Date().toISOString(), extra: { ...(old.extra || {}) } };
-                delete reply.gen_finished; delete reply.extra.reasoning;
+                delete reply.gen_finished; delete reply.extra.reasoning; delete reply.extra.independentCost;
                 if (reply.TavernDB_ACU_Data) (reply.extra.independentDatabase ||= {}).stale = true;
                 reply.swipes = old.swipes?.length ? [...old.swipes] : [old.mes];
                 reply.swipe_info = old.swipe_info ? copy(old.swipe_info) : [{ extra: copy(old.extra || {}) }];
@@ -3989,7 +3910,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             state.generation.reply = reply;
             state.hiddenReply = reply;
         };
-        if (!contextLimit) addReply();
+        if (!checkBeforeSend) addReply();
         const controller = state.controller;
         const markWaitingForReply = () => {
             loadTimings.measureSync('请求期间刷新消息列表', 'generation', () => list.setMessages(state.chat, { latest: !showQueuedUser }));
@@ -4000,36 +3921,38 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             finishModelResponse = loadTimings.start('模型请求至回复接收完成', 'generation');
         };
         const fetchReply = async (request, signal) => {
-            if (contextLimit) {
+            if (checkBeforeSend) {
                 const count = await loadTimings.measure('统计发送上下文 Token', 'generation', () => outgoingContextTokens(request, prepared, body.model, signal));
                 signal.throwIfAborted();
-                const counted = Number.isSafeInteger(count) && count > 0;
-                if (!counted || count > contextLimit) {
-                    releaseNativeDelay?.();
-                    releaseNativeDelay = undefined;
-                    setReplyWaiting('等待确认发送');
-                    status('等待确认发送…');
-                    const accepted = await confirmAction({
-                        title: counted ? '发送上下文超过确认阈值' : '无法统计发送上下文 Token',
-                        message: counted ? `本次发送的上下文为 ${count} Token，超过设定的 ${contextLimit} Token。要继续发送吗？` : '暂时无法统计本次发送的上下文。要继续发送吗？',
-                        confirmLabel: '继续发送', cancelLabel: '取消发送', returnFocus: input, signal,
-                    });
-                    signal.throwIfAborted();
-                    if (!accepted) {
-                        contextDeclined = true;
-                        throw new DOMException('context-confirmation-declined', 'AbortError');
-                    }
+                const { message, exceedsThreshold } = sendCostPreview(count, costEstimate);
+                releaseNativeDelay?.();
+                releaseNativeDelay = undefined;
+                setReplyWaiting('等待确认发送');
+                status('等待确认发送…');
+                const accepted = await confirmAction({
+                    title: exceedsThreshold ? '预计费用超过阈值' : '发送费用预估',
+                    message: message + '要继续发送吗？',
+                    confirmLabel: exceedsThreshold ? '仍要发送' : '继续发送', cancelLabel: '取消发送', returnFocus: input, signal,
+                });
+                signal.throwIfAborted();
+                if (!accepted) {
+                    sendDeclined = true;
+                    throw new DOMException('send-confirmation-declined', 'AbortError');
                 }
                 if (!regenerate && !retry && !pendingUser) await persistUser();
                 if (usesBackgroundGeneration() && state.chatUnpersisted) await saveChat();
                 signal.throwIfAborted();
+                costBasis = {
+                    inputPrice: costEstimate.inputPrice, outputPrice: costEstimate.outputPrice,
+                    inputTokens: Number.isSafeInteger(count) && count > 0 ? count : undefined, model: request.model,
+                };
                 addReply();
             }
             const base = api.chatBase;
             if (usesBackgroundGeneration() && base?.avatar === state.character.avatar && base.file === state.file) {
                 const job = {
                     id: crypto.randomUUID().replaceAll('-', ''), avatar: base.avatar, file: base.file,
-                    base: base.revision ?? await chatRevision(base.lines), regenerate, started: reply.gen_started,
+                    base: base.revision ?? await chatRevision(base.lines), regenerate, started: reply.gen_started, costBasis,
                 };
                 signal.throwIfAborted();
                 backgroundJob = job;
@@ -4042,7 +3965,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             finishRequest = requestLog.start('chat', request, signal, api, keywordRows, keywordRows && prepared.databaseKeywordMacros);
             requestStarted ??= loadTimings.now();
             setReplyWaiting('正在等待回复');
-            if (contextLimit) startModelTimers();
+            if (checkBeforeSend) startModelTimers();
             const response = chatGenerationResponse(api, request, signal, {
                 id: backgroundJob?.id,
                 recovery: backgroundJob,
@@ -4052,7 +3975,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
                     backgroundJob = null;
                 },
             });
-            if (contextLimit) {
+            if (checkBeforeSend) {
                 try { markWaitingForReply(); }
                 catch (error) {
                     controller.abort();
@@ -4063,7 +3986,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             return response;
         };
         let requestedStream;
-        if (!contextLimit) startModelTimers();
+        if (!checkBeforeSend) startModelTimers();
         const pendingResponse = loadTimings.measure('模型请求至响应头', 'generation', () => recovery
             ? chatGenerationResponse(api, null, controller.signal, { id: recovery.id, resume: true })
             : scriptRuntime.generate(body, {
@@ -4079,7 +4002,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             streamResponse: Number((response.headers.get('content-type') || '').includes('text/event-stream')),
         } }));
         try {
-            if (!contextLimit) markWaitingForReply();
+            if (!checkBeforeSend) markWaitingForReply();
         } catch (error) {
             controller.abort();
             void pendingResponse.catch(() => {});
@@ -4087,16 +4010,18 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
         }
         const response = await pendingResponse;
         releaseNativeDelay?.();
-        let responseReasoning;
+        let responseReasoning, usage;
         if (!(response.headers.get('content-type') || '').includes('text/event-stream')) {
             const result = await response.json();
             if (result.error) throw new Error(typeof result.error === 'string' ? result.error : result.error.message || '模型请求失败');
             reply.mes = result.choices?.[0]?.message?.content || result.choices?.[0]?.text || '';
+            usage = result.usage;
             responseReasoning = result.choices?.[0]?.message?.reasoning_content || result.choices?.[0]?.message?.reasoning;
             if (reply.mes) finishFirstText();
         } else {
             for await (const event of readEvents(response)) {
                 if (event.error) throw new Error(typeof event.error === 'string' ? event.error : event.error.message || '模型请求失败');
+                if (event.usage) usage = { ...usage, ...event.usage };
                 const delta = event.choices?.[0]?.delta;
                 if (delta?.content || delta?.reasoning_content || delta?.reasoning || event.choices?.[0]?.text) finishFirstText();
                 if (!reply.mes && !reply.extra.reasoning && (delta?.content || delta?.reasoning_content || delta?.reasoning || event.choices?.[0]?.text)) status(regenerate ? '正在重新生成…' : '正在回复…');
@@ -4116,6 +4041,8 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
         finishRequest?.(null, reply.mes, reply.extra.reasoning || responseReasoning);
         completed = true;
         status('回复完成');
+        const cost = await calculateReplyCost(costBasis, usage, reply.mes, reply.extra.reasoning || responseReasoning, controller.signal);
+        if (cost) reply.extra.independentCost = cost;
     } catch (error) {
         finishRequest?.(error, reply?.mes, reply?.extra?.reasoning);
         resumeLater = !!backgroundJob && !!error.resumeBackground;
@@ -4129,7 +4056,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
         finishFirstText?.(failure.status, failure);
         finishModelResponse?.(failure.status, failure);
         if (error.name === 'AbortError') {
-            if (!contextDeclined && error.message !== 'pagehide') notifyGeneration(waitingToSend ? '发送已取消' : '生成已停止，已收到的内容会保存', 'info');
+            if (!sendDeclined && error.message !== 'pagehide') notifyGeneration(waitingToSend ? '发送已取消' : '生成已停止，已收到的内容会保存', 'info');
         }
         else {
             state.error = resumeLater ? '暂时无法读取后台回复，点击发送可继续恢复' : error.message;
@@ -4143,7 +4070,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
         }
         finishModelResponse?.(completed ? 'success' : 'cancelled');
         if (streamFrame) { clearTimeout(streamFrame); streamFrame = 0; }
-        if (contextDeclined && state.generation.queuedUser) {
+        if (sendDeclined && state.generation.queuedUser) {
             state.generation.queuedUser = null;
             input.value = input.value ? `${draft}\n\n${input.value}` : draft;
             resizeInput();
@@ -4154,7 +4081,10 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
         let rawSaved = false;
         if (completed && reply && (backgroundJob || scriptRuntime.helperReady)) {
             try {
-                if (regenerate) reply.swipes[reply.swipe_id] = reply.mes;
+                if (regenerate) {
+                    reply.swipes[reply.swipe_id] = reply.mes;
+                    if (reply.extra.independentCost) reply.swipe_info[reply.swipe_id] = { extra: copy(reply.extra), gen_started: reply.gen_started };
+                }
                 await loadTimings.measure('助手处理前保存模型原文', 'generation', () => saveChat({
                     incremental: true, signal: backgroundSaveSignal(), tailBase: userSaveBase,
                 }));
@@ -4310,15 +4240,25 @@ async function toolsPanel() {
     const enter = field(body, '发送方式', state.own.enterSend === false ? 'button' : 'enter', { options: [['enter', '电脑 Enter 发送，Shift + Enter 换行'], ['button', '只使用发送按钮']] });
     const delay = field(body, '发送延迟（秒）', sendDelaySeconds(state.own.reading?.sendDelay), { type: 'number', hint: '默认 5 秒，设为 0 立即开始发送。等待期间可以停止发送。' });
     delay.min = 0; delay.max = maxSendDelay; delay.step = 1; delay.required = true;
-    const tokenLimit = field(body, '发送确认阈值（Token）', sendTokenLimit(state.own.reading?.sendTokenLimit), {
-        type: 'number', hint: '整次发送的上下文（含历史和提示词）超过此数值时，发送前会询问是否继续。设为 0 关闭提醒。',
+    const cost = sendCostSettings(state.own.reading?.costEstimate);
+    const costMode = field(body, '消费预计算', cost.enabled ? 'on' : 'off', { options: [['off', '关闭'], ['on', '每次发送前确认预计费用']] });
+    const costFields = el('div', 'parameter-grid reading-parameters'); body.append(costFields);
+    const inputPrice = field(costFields, '输入计费（$/百万 Token）', cost.inputPrice, { type: 'number' });
+    const outputPrice = field(costFields, '输出计费（$/百万 Token）', cost.outputPrice, { type: 'number' });
+    const outputTokens = field(costFields, '预计输出 Token 数', cost.outputTokens, { type: 'number' });
+    const warningThreshold = field(costFields, '预计费用阈值（$）', cost.warningThreshold, {
+        type: 'number', hint: '设为 0 关闭超额提醒。',
     });
-    tokenLimit.min = 0; tokenLimit.max = Number.MAX_SAFE_INTEGER; tokenLimit.step = 1; tokenLimit.required = true;
+    for (const price of [inputPrice, outputPrice, warningThreshold]) { price.min = 0; price.step = 'any'; price.required = true; price.inputMode = 'decimal'; }
+    outputTokens.min = 0; outputTokens.max = Number.MAX_SAFE_INTEGER; outputTokens.step = 1; outputTokens.required = true;
+    const updateCostFields = () => { costFields.hidden = costMode.value !== 'on'; };
+    costMode.addEventListener('change', updateCostFields); updateCostFields();
     const palette = field(body, '页面配色', frontendThemes.normalize(state.own.palette), { options: frontendThemes.options });
     palette.addEventListener('change', () => frontendThemes.apply(palette.value));
     const rememberReading = value => {
         const settings = readingSettings({
-            ...value, sendDelay: state.own.reading?.sendDelay, sendTokenLimit: state.own.reading?.sendTokenLimit,
+            ...value, sendDelay: state.own.reading?.sendDelay,
+            costEstimate: state.own.reading?.costEstimate,
         }, true);
         state.own.reading = settings;
         applyReading(settings);
@@ -4362,12 +4302,20 @@ async function toolsPanel() {
             readingInputs.get('inputFontSize').reportValidity();
             return;
         }
-        if (!delay.reportValidity() || !tokenLimit.reportValidity()) return;
-        const reading = readingSettings({ ...values(), sendDelay: delay.value, sendTokenLimit: tokenLimit.value }, true);
+        if (!delay.reportValidity()) return;
+        const estimateEnabled = costMode.value === 'on';
+        if (estimateEnabled && ![inputPrice, outputPrice, outputTokens, warningThreshold].every(input => input.reportValidity())) return;
+        const costEstimate = estimateEnabled
+            ? { enabled: true, inputPrice: inputPrice.value, outputPrice: outputPrice.value, outputTokens: outputTokens.value, warningThreshold: warningThreshold.value }
+            : { ...cost, enabled: false };
+        const reading = readingSettings({ ...values(), sendDelay: delay.value, costEstimate }, true);
         const selectedPalette = palette.value;
         await saveOwn({ enterSend: enter.value === 'enter', palette: selectedPalette, reading });
         try { localStorage.setItem(readingStorageKey(), JSON.stringify(reading)); } catch { /* Server save remains available. */ }
         rememberReading(reading);
+        if (cost.enabled !== reading.costEstimate.enabled || cost.outputPrice !== reading.costEstimate.outputPrice) {
+            for (const index of list.nodes.keys()) list.update(index);
+        }
         frontendThemes.apply(selectedPalette, true);
         panelDirty = false; notify('阅读设置已保存');
     }, 'tools', 'primary'), action('恢复默认排版', () => {
@@ -4376,8 +4324,6 @@ async function toolsPanel() {
         rememberReading(values()); panelDirty = true;
     }, 'refresh'));
     if (state.dirty) footer.append(action('重试保存当前聊天', saveChat, 'refresh', 'primary'));
-    if (state.bundle.account && state.bundle.displayTavern !== 'display') footer.append(action('设置展示密码', displayPasswordPanel));
-    if (state.bundle.account) footer.append(tavernSwitchButton());
     body.append(footer);
 }
 
@@ -4464,7 +4410,7 @@ window.addEventListener('popstate', () => run(async () => {
 $('composer').addEventListener('submit', event => {
     event.preventDefault();
     if (!state.busy) void afterMessageEdit(() => {
-        if (!state.busy) return generate(false, null, { delaySend: true, confirmContext: true });
+        if (!state.busy) return generate(false, null, { delaySend: true });
     });
 });
 window.addEventListener('resize', raiseNotification);

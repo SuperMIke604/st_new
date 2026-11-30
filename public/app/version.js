@@ -1,1 +1,1 @@
-export const BUILD = {"schema": 1, "revision": "5cf5946433f6279f686506b4e68094cc635e29e6aa79ff67fb39caef18e69d52", "publishedAt": "2026-11-29T13:43:56.380358+00:00"};
+export const BUILD = {"schema": 1, "revision": "64b72f51e092fc4df82b12cd74b11abc139770c5e3a5a8da24e2363a2399eba5", "publishedAt": "2026-11-30T04:56:30.399734+00:00"};
