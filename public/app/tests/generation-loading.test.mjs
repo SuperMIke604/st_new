@@ -148,7 +148,8 @@ test('streaming stores provider usage and estimates missing usage from the origi
         const running = f.run(true);
         f.prepared.resolve({ messages: [], tokens: 1000 });
         await tick();
-        f.confirmations[0].accept(true);
+        assert.equal(f.confirmations.length, 0);
+        assert.equal(f.requests(), 1);
         f.response.resolve({ headers: new Headers({ 'content-type': 'text/event-stream' }), events: (async function* () {
             yield { choices: [{ delta: { reasoning_content: '思考' } }] };
             yield { choices: [{ delta: { content: '答复' } }] };
@@ -162,25 +163,23 @@ test('streaming stores provider usage and estimates missing usage from the origi
     }
 });
 
-test('an estimate within the dollar threshold still appears on new messages, retry and regenerate', async () => {
-    for (const mode of [false, 'retry', true]) {
+test('new messages, retry and regenerate proceed without a prompt when overage is not established', async () => {
+    for (const [mode, tokens, warningThreshold] of [[false, 1000, 0.01], ['retry', 1000, 0.007], [true, undefined, 0.001]]) {
         const f = fixture();
         if (mode === 'retry') f.state.chat.at(-1).is_user = true;
-        const originalChat = structuredClone(f.state.chat);
-        f.state.own.reading = { sendDelay: 0, costEstimate: { enabled: true, inputPrice: 2, outputPrice: 10, outputTokens: 500, warningThreshold: 0.01 } };
+        f.state.own.reading = { sendDelay: 0, costEstimate: { enabled: true, inputPrice: 2, outputPrice: 10, outputTokens: 500, warningThreshold } };
         const running = f.run(mode, { delaySend: mode === false });
-        f.prepared.resolve({ messages: [{ role: 'user', content: '测试' }], tokens: 1000 });
+        f.prepared.resolve({ messages: [{ role: 'user', content: '测试' }], tokens });
         await tick();
-        assert.equal(f.confirmations.length, 1);
-        assert.equal(f.confirmations[0].title, '发送费用预估');
-        assert.match(f.confirmations[0].message, /\$0\.007（输入 1000 Token，预计输出 500 Token）/);
-        assert.equal(f.requests(), 0);
-        f.confirmations[0].accept(false);
+        assert.equal(f.confirmations.length, 0);
+        assert.equal(f.requests(), 1);
+        f.response.resolve({ headers: new Headers(), json: async () => ({
+            choices: [{ message: { content: '模拟回复' } }],
+            usage: { prompt_tokens: 1000, completion_tokens: 500 },
+        }) });
         await running;
-        assert.equal(f.requests(), 0);
-        assert.equal(f.saved.length, 0);
-        assert.deepEqual(f.state.chat, originalChat);
-        assert.equal(f.input.value, '测试消息');
+        assert.equal(f.requests(), 1);
+        assert.deepEqual(f.saved.at(-1).at(-1).extra.independentCost, { usd: 0.007, estimated: false });
     }
 });
 

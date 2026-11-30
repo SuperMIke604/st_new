@@ -3789,7 +3789,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
     const finishGeneration = loadTimings.start(regenerate ? '重新生成' : '发送消息', 'generation');
     const sendDelay = delaySend ? sendDelaySeconds(state.own.reading?.sendDelay) : 0;
     const costEstimate = sendCostSettings(state.own.reading?.costEstimate);
-    const checkBeforeSend = !recovery && costEstimate.enabled;
+    const trackReplyCost = !recovery && costEstimate.enabled;
     let costBasis = recovery?.costBasis;
     let sendDeclined = false;
     const showQueuedUser = delaySend && !regenerate && !retry;
@@ -3887,9 +3887,9 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             prepared = await loadTimings.measure('准备生成上下文', 'generation', () => preparePrompt(requestChat, true));
             body = loadTimings.measureSync('组装模型请求', 'generation', () => generationBody(connection(), state.preset, prepared.messages));
             if (state.controller.signal.aborted) return;
-            if (!checkBeforeSend && !regenerate && !retry && !pendingUser) await persistUser();
+            if (!trackReplyCost && !regenerate && !retry && !pendingUser) await persistUser();
             if (state.controller.signal.aborted) return;
-            if (!checkBeforeSend && usesBackgroundGeneration() && state.chatUnpersisted) await saveChat();
+            if (!trackReplyCost && usesBackgroundGeneration() && state.chatUnpersisted) await saveChat();
         }
         if (state.controller.signal.aborted) {
             if (recovery) throw state.controller.signal.reason;
@@ -3910,7 +3910,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             state.generation.reply = reply;
             state.hiddenReply = reply;
         };
-        if (!checkBeforeSend) addReply();
+        if (!trackReplyCost) addReply();
         const controller = state.controller;
         const markWaitingForReply = () => {
             loadTimings.measureSync('请求期间刷新消息列表', 'generation', () => list.setMessages(state.chat, { latest: !showQueuedUser }));
@@ -3921,23 +3921,25 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             finishModelResponse = loadTimings.start('模型请求至回复接收完成', 'generation');
         };
         const fetchReply = async (request, signal) => {
-            if (checkBeforeSend) {
+            if (trackReplyCost) {
                 const count = await loadTimings.measure('统计发送上下文 Token', 'generation', () => outgoingContextTokens(request, prepared, body.model, signal));
                 signal.throwIfAborted();
-                const { message, exceedsThreshold } = sendCostPreview(count, costEstimate);
-                releaseNativeDelay?.();
-                releaseNativeDelay = undefined;
-                setReplyWaiting('等待确认发送');
-                status('等待确认发送…');
-                const accepted = await confirmAction({
-                    title: exceedsThreshold ? '预计费用超过阈值' : '发送费用预估',
-                    message: message + '要继续发送吗？',
-                    confirmLabel: exceedsThreshold ? '仍要发送' : '继续发送', cancelLabel: '取消发送', returnFocus: input, signal,
-                });
-                signal.throwIfAborted();
-                if (!accepted) {
-                    sendDeclined = true;
-                    throw new DOMException('send-confirmation-declined', 'AbortError');
+                const warning = costEstimate.warningThreshold > 0 ? sendCostPreview(count, costEstimate) : null;
+                if (warning?.exceedsThreshold) {
+                    releaseNativeDelay?.();
+                    releaseNativeDelay = undefined;
+                    setReplyWaiting('等待确认发送');
+                    status('等待确认发送…');
+                    const accepted = await confirmAction({
+                        title: '预计费用超过阈值',
+                        message: warning.message + '要继续发送吗？',
+                        confirmLabel: '仍要发送', cancelLabel: '取消发送', returnFocus: input, signal,
+                    });
+                    signal.throwIfAborted();
+                    if (!accepted) {
+                        sendDeclined = true;
+                        throw new DOMException('send-confirmation-declined', 'AbortError');
+                    }
                 }
                 if (!regenerate && !retry && !pendingUser) await persistUser();
                 if (usesBackgroundGeneration() && state.chatUnpersisted) await saveChat();
@@ -3965,7 +3967,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             finishRequest = requestLog.start('chat', request, signal, api, keywordRows, keywordRows && prepared.databaseKeywordMacros);
             requestStarted ??= loadTimings.now();
             setReplyWaiting('正在等待回复');
-            if (checkBeforeSend) startModelTimers();
+            if (trackReplyCost) startModelTimers();
             const response = chatGenerationResponse(api, request, signal, {
                 id: backgroundJob?.id,
                 recovery: backgroundJob,
@@ -3975,7 +3977,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
                     backgroundJob = null;
                 },
             });
-            if (checkBeforeSend) {
+            if (trackReplyCost) {
                 try { markWaitingForReply(); }
                 catch (error) {
                     controller.abort();
@@ -3986,7 +3988,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             return response;
         };
         let requestedStream;
-        if (!checkBeforeSend) startModelTimers();
+        if (!trackReplyCost) startModelTimers();
         const pendingResponse = loadTimings.measure('模型请求至响应头', 'generation', () => recovery
             ? chatGenerationResponse(api, null, controller.signal, { id: recovery.id, resume: true })
             : scriptRuntime.generate(body, {
@@ -4002,7 +4004,7 @@ async function generate(mode = false, recovery = null, { delaySend = false, onQu
             streamResponse: Number((response.headers.get('content-type') || '').includes('text/event-stream')),
         } }));
         try {
-            if (!checkBeforeSend) markWaitingForReply();
+            if (!trackReplyCost) markWaitingForReply();
         } catch (error) {
             controller.abort();
             void pendingResponse.catch(() => {});
@@ -4241,13 +4243,13 @@ async function toolsPanel() {
     const delay = field(body, '发送延迟（秒）', sendDelaySeconds(state.own.reading?.sendDelay), { type: 'number', hint: '默认 5 秒，设为 0 立即开始发送。等待期间可以停止发送。' });
     delay.min = 0; delay.max = maxSendDelay; delay.step = 1; delay.required = true;
     const cost = sendCostSettings(state.own.reading?.costEstimate);
-    const costMode = field(body, '消费预计算', cost.enabled ? 'on' : 'off', { options: [['off', '关闭'], ['on', '每次发送前确认预计费用']] });
+    const costMode = field(body, '消费预计算', cost.enabled ? 'on' : 'off', { options: [['off', '关闭'], ['on', '开启']] });
     const costFields = el('div', 'parameter-grid reading-parameters'); body.append(costFields);
     const inputPrice = field(costFields, '输入计费（$/百万 Token）', cost.inputPrice, { type: 'number' });
     const outputPrice = field(costFields, '输出计费（$/百万 Token）', cost.outputPrice, { type: 'number' });
     const outputTokens = field(costFields, '预计输出 Token 数', cost.outputTokens, { type: 'number' });
     const warningThreshold = field(costFields, '预计费用阈值（$）', cost.warningThreshold, {
-        type: 'number', hint: '设为 0 关闭超额提醒。',
+        type: 'number', hint: '预计费用超过阈值时提醒。设为 0 关闭提醒。',
     });
     for (const price of [inputPrice, outputPrice, warningThreshold]) { price.min = 0; price.step = 'any'; price.required = true; price.inputMode = 'decimal'; }
     outputTokens.min = 0; outputTokens.max = Number.MAX_SAFE_INTEGER; outputTokens.step = 1; outputTokens.required = true;
